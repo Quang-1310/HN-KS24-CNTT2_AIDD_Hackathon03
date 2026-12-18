@@ -146,11 +146,61 @@ HTTP:200
 Ghi các ca: MEMBER huỷ báo trước 1–2 ngày, huỷ đúng ngày tập, báo trước từ 3 ngày, GYM huỷ buổi đã đổi lịch, bên huỷ sai, huỷ buổi đã check-in, học viên vắng mặt (theo quyết định của bạn), báo cáo một tháng, báo cáo sai tham số.
 
 ```shell
-(Lệnh hoặc thao tác đã chạy)
+# 1. MEMBER huỷ báo trước 1 ngày (#4, giá 220.000), đúng ngày (#3, giá 300.000), báo trước >= 3 ngày (#7, giá 175.000)
+curl.exe -s -w "`nHTTP:%{http_code}`n" -X POST "http://localhost:8080/api/bookings/4/cancel" -H "Content-Type: application/json" -d '{\"cancelledBy\":\"MEMBER\"}'
+curl.exe -s -w "`nHTTP:%{http_code}`n" -X POST "http://localhost:8080/api/bookings/3/cancel" -H "Content-Type: application/json" -d '{\"cancelledBy\":\"MEMBER\"}'
+curl.exe -s -w "`nHTTP:%{http_code}`n" -X POST "http://localhost:8080/api/bookings/7/cancel" -H "Content-Type: application/json" -d '{\"cancelledBy\":\"MEMBER\"}'
+
+# 2. GYM huỷ buổi đã đổi lịch (#9, giá 150.000 + phí đổi 45.000) & MEMBER huỷ buổi đã đổi lịch (#5, không hoàn phí đổi)
+curl.exe -s -w "`nHTTP:%{http_code}`n" -X POST "http://localhost:8080/api/bookings/9/cancel" -H "Content-Type: application/json" -d '{\"cancelledBy\":\"GYM\"}'
+curl.exe -s -w "`nHTTP:%{http_code}`n" -X POST "http://localhost:8080/api/bookings/5/cancel" -H "Content-Type: application/json" -d '{\"cancelledBy\":\"MEMBER\"}'
+
+# 3. Bên huỷ sai (#21 -> 400), huỷ buổi đã CHECKED_IN (#11 -> 409), không tồn tại (#999 -> 404)
+curl.exe -s -w "`nHTTP:%{http_code}`n" -X POST "http://localhost:8080/api/bookings/21/cancel" -H "Content-Type: application/json" -d '{\"cancelledBy\":\"STAFF\"}'
+curl.exe -s -w "`nHTTP:%{http_code}`n" -X POST "http://localhost:8080/api/bookings/11/cancel" -H "Content-Type: application/json" -d '{\"cancelledBy\":\"MEMBER\"}'
+curl.exe -s -w "`nHTTP:%{http_code}`n" -X POST "http://localhost:8080/api/bookings/999/cancel" -H "Content-Type: application/json" -d '{\"cancelledBy\":\"MEMBER\"}'
+
+# 4. Sau khi CANCELLED: check-in (#3) & đổi lịch (#4) -> 409
+curl.exe -s -w "`nHTTP:%{http_code}`n" -X POST "http://localhost:8080/api/bookings/3/check-in"
+curl.exe -s -w "`nHTTP:%{http_code}`n" -X POST "http://localhost:8080/api/bookings/4/reschedule" -H "Content-Type: application/json" -d '{\"newDate\":\"2026-12-26\",\"newStartTime\":\"09:00\"}'
+
+# 5. Học viên vắng mặt theo quy tắc tự quyết: #14 (sessionDate=2026-12-19 < TODAY) -> 200; #2 (tương lai) -> 409
+curl.exe -s -w "`nHTTP:%{http_code}`n" -X POST "http://localhost:8080/api/bookings/14/no-show"
+curl.exe -s -w "`nHTTP:%{http_code}`n" -X POST "http://localhost:8080/api/bookings/2/no-show"
+
+# 6. Báo cáo theo tháng: 2026-11, tháng trống 2026-10, và tham số sai 2026-13 -> 400
+curl.exe -s -w "`nHTTP:%{http_code}`n" "http://localhost:8080/api/reports/monthly?month=2026-11"
+curl.exe -s -w "`nHTTP:%{http_code}`n" "http://localhost:8080/api/reports/monthly?month=2026-10"
+curl.exe -s -w "`nHTTP:%{http_code}`n" "http://localhost:8080/api/reports/monthly?month=2026-13"
 ```
 
 ```text
-(Kết quả)
+# 1. MEMBER huỷ theo số ngày báo trước:
+#4 (báo trước 1 ngày): HTTP:200 | status=CANCELLED | cancelFee=66000 | refundAmount=154000 | cancelledBy=MEMBER
+#3 (đúng ngày tập): HTTP:200 | status=CANCELLED | cancelFee=150000 | refundAmount=150000 | cancelledBy=MEMBER
+#7 (báo trước 6 ngày): HTTP:200 | status=CANCELLED | cancelFee=0 | refundAmount=175000 | cancelledBy=MEMBER
+
+# 2. Buổi đã đổi lịch:
+#9 (GYM huỷ): HTTP:200 | cancelFee=0 | refundAmount=195000 | cancelledBy=GYM
+#5 (MEMBER huỷ, không hoàn phí đổi 22.000): HTTP:200 | cancelFee=66000 | refundAmount=154000 | cancelledBy=MEMBER
+
+# 3. Ca lỗi huỷ:
+#21 (cancelledBy=STAFF): {"error":"cancelledBy must be MEMBER or GYM"} (HTTP:400)
+#11 (CHECKED_IN): {"error":"Only BOOKED sessions can be cancelled"} (HTTP:409)
+#999: {"error":"Booking not found"} (HTTP:404)
+
+# 4. Hậu huỷ (chặn check-in & đổi lịch):
+#3 check-in: {"error":"Only BOOKED sessions can be checked in"} (HTTP:409)
+#4 reschedule: {"error":"Only BOOKED sessions can be rescheduled"} (HTTP:409)
+
+# 5. Học viên vắng mặt (no-show):
+#14 (2026-12-19): HTTP:200 | status=CANCELLED | cancelledBy=MEMBER | cancelFee=250000 | refundAmount=0 | cancelledDate=2026-12-22
+#2 (2026-12-24): {"error":"Can only mark no-show for past sessions"} (HTTP:409)
+
+# 6. Báo cáo theo tháng:
+2026-11: {"month":"2026-11","categories":[{"category":"YOGA","checkedInCount":1,"cancelledCount":0,"revenue":150000},{"category":"BOXING","checkedInCount":1,"cancelledCount":0,"revenue":220000},{"category":"FITNESS","checkedInCount":0,"cancelledCount":1,"revenue":150000}]} (HTTP:200)
+2026-10: {"month":"2026-10","categories":[{"category":"YOGA","checkedInCount":0,"cancelledCount":0,"revenue":0},{"category":"BOXING","checkedInCount":0,"cancelledCount":0,"revenue":0},{"category":"FITNESS","checkedInCount":0,"cancelledCount":0,"revenue":0}]} (HTTP:200)
+2026-13: {"error":"month is not a valid calendar month"} (HTTP:400)
 ```
 
 ---

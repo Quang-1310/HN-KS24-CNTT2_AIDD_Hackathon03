@@ -1,11 +1,15 @@
 package com.fitslot.service;
 
+import com.fitslot.dto.CancelBookingRequest;
 import com.fitslot.dto.CreateBookingRequest;
+import com.fitslot.dto.MonthlyCategoryReport;
+import com.fitslot.dto.MonthlyReportResponse;
 import com.fitslot.dto.RescheduleBookingRequest;
 import com.fitslot.dto.RescheduleBookingResponse;
 import com.fitslot.exception.ApiException;
 import com.fitslot.model.Booking;
 import com.fitslot.model.BookingStatus;
+import com.fitslot.model.CancelledBy;
 import com.fitslot.model.ClassCategory;
 import com.fitslot.model.RescheduleHistory;
 import com.fitslot.model.Trainer;
@@ -14,7 +18,10 @@ import com.fitslot.repository.RescheduleHistoryRepository;
 import com.fitslot.repository.TrainerRepository;
 import java.time.LocalDate;
 import java.time.LocalTime;
+import java.time.YearMonth;
 import java.time.format.DateTimeParseException;
+import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
 import java.util.List;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
@@ -209,6 +216,101 @@ public class BookingService {
       throw new ApiException(HttpStatus.NOT_FOUND, "Booking not found");
     }
     return rescheduleHistoryRepository.findByBooking_IdOrderByIdAsc(id);
+  }
+
+  @Transactional
+  public Booking cancelBooking(Long id, CancelBookingRequest request) {
+    Booking booking = bookingRepository.findById(id)
+        .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Booking not found"));
+    if (booking.getStatus() != BookingStatus.BOOKED) {
+      throw new ApiException(HttpStatus.CONFLICT, "Only BOOKED sessions can be cancelled");
+    }
+    if (request == null || request.getCancelledBy() == null || request.getCancelledBy().isEmpty()) {
+      throw new ApiException(HttpStatus.BAD_REQUEST, "cancelledBy is required (MEMBER or GYM)");
+    }
+    CancelledBy cancelledBy;
+    try {
+      cancelledBy = CancelledBy.valueOf(request.getCancelledBy());
+    } catch (IllegalArgumentException ex) {
+      throw new ApiException(HttpStatus.BAD_REQUEST, "cancelledBy must be MEMBER or GYM");
+    }
+
+    LocalDate today = getToday();
+    int cancelFee;
+    int refundAmount;
+    if (cancelledBy == CancelledBy.GYM) {
+      cancelFee = 0;
+      refundAmount = booking.getPrice() + booking.getRescheduleFee();
+    } else {
+      long daysNotice = ChronoUnit.DAYS.between(today, booking.getSessionDate());
+      int penaltyPercent = daysNotice >= 3 ? 0 : (daysNotice >= 1 ? 30 : 50);
+      cancelFee = calculatePercentageFee(booking.getPrice(), penaltyPercent);
+      refundAmount = booking.getPrice() - cancelFee;
+    }
+
+    return applyCancellation(booking, cancelledBy, cancelFee, refundAmount, today);
+  }
+
+  @Transactional
+  public Booking markNoShow(Long id) {
+    Booking booking = bookingRepository.findById(id)
+        .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Booking not found"));
+    if (booking.getStatus() != BookingStatus.BOOKED) {
+      throw new ApiException(HttpStatus.CONFLICT, "Only BOOKED sessions can be marked as no-show");
+    }
+    LocalDate today = getToday();
+    if (!booking.getSessionDate().isBefore(today)) {
+      throw new ApiException(HttpStatus.CONFLICT, "Can only mark no-show for past sessions");
+    }
+    return applyCancellation(booking, CancelledBy.MEMBER, booking.getPrice(), 0, today);
+  }
+
+  private Booking applyCancellation(
+      Booking booking, CancelledBy cancelledBy, int cancelFee, int refundAmount, LocalDate cancelledDate) {
+    booking.setStatus(BookingStatus.CANCELLED);
+    booking.setCancelledBy(cancelledBy);
+    booking.setCancelFee(cancelFee);
+    booking.setRefundAmount(refundAmount);
+    booking.setCancelledDate(cancelledDate);
+    return bookingRepository.save(booking);
+  }
+
+  public MonthlyReportResponse getMonthlyReport(String rawMonth) {
+    if (rawMonth == null || !rawMonth.matches("^\\d{4}-\\d{2}$")) {
+      throw new ApiException(HttpStatus.BAD_REQUEST, "month must be a valid YYYY-MM value");
+    }
+    YearMonth targetMonth;
+    try {
+      targetMonth = YearMonth.parse(rawMonth);
+    } catch (DateTimeParseException ex) {
+      throw new ApiException(HttpStatus.BAD_REQUEST, "month is not a valid calendar month");
+    }
+
+    List<Booking> monthBookings = bookingRepository.findAll().stream()
+        .filter(b -> YearMonth.from(b.getSessionDate()).equals(targetMonth))
+        .toList();
+
+    List<MonthlyCategoryReport> categories = new ArrayList<>();
+    for (ClassCategory category : ClassCategory.values()) {
+      long checkedInCount = 0;
+      long cancelledCount = 0;
+      long revenue = 0;
+      for (Booking booking : monthBookings) {
+        if (booking.getTrainer().getCategory() != category) {
+          continue;
+        }
+        if (booking.getStatus() == BookingStatus.CHECKED_IN) {
+          checkedInCount++;
+          revenue += (long) booking.getPrice() + booking.getRescheduleFee() - booking.getRefundAmount();
+        } else if (booking.getStatus() == BookingStatus.CANCELLED) {
+          cancelledCount++;
+          revenue += (long) booking.getPrice() + booking.getRescheduleFee() - booking.getRefundAmount();
+        }
+      }
+      categories.add(new MonthlyCategoryReport(category, checkedInCount, cancelledCount, revenue));
+    }
+
+    return new MonthlyReportResponse(rawMonth, categories);
   }
 
   private boolean trainerIsBusy(Trainer trainer, LocalDate date, LocalTime start, Long excludedBookingId) {

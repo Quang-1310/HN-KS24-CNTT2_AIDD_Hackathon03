@@ -1,11 +1,14 @@
 import { useEffect, useState } from "react";
 import {
+  cancelBooking,
   checkInBooking,
   createBooking,
   fetchBookings,
   fetchHealth,
+  fetchMonthlyReport,
   fetchRescheduleHistory,
   fetchTrainers,
+  markNoShow,
   rescheduleBooking,
 } from "./api/bookingsApi";
 
@@ -40,6 +43,19 @@ export default function App() {
   const [rescheduleTarget, setRescheduleTarget] = useState(null);
   const [rescheduleForm, setRescheduleForm] = useState({ newDate: "", newStartTime: "" });
   const [historyView, setHistoryView] = useState(null);
+  const [cancelTarget, setCancelTarget] = useState(null);
+  const [cancelledBy, setCancelledBy] = useState("MEMBER");
+  const [reportMonth, setReportMonth] = useState("2026-12");
+  const [monthlyReport, setMonthlyReport] = useState(null);
+
+  async function refreshReport(targetMonth = reportMonth) {
+    try {
+      const data = await fetchMonthlyReport(targetMonth);
+      setMonthlyReport(data);
+    } catch (err) {
+      setBanner({ type: "err", text: err.message });
+    }
+  }
 
   async function refreshList(nextFilters = filters) {
     try {
@@ -53,6 +69,7 @@ export default function App() {
 
   useEffect(() => {
     refreshList();
+    refreshReport("2026-12");
     fetchTrainers()
       .then((data) => setTrainers(data.trainers))
       .catch((err) => setBanner({ type: "err", text: err.message }));
@@ -64,7 +81,7 @@ export default function App() {
       const data = await createBooking({ ...form, trainerId: Number(form.trainerId) });
       setBanner({ type: "ok", text: `Đã đặt buổi #${data.booking.id}` });
       setForm(INITIAL_FORM);
-      await refreshList();
+      await Promise.all([refreshList(), refreshReport()]);
     } catch (err) {
       setBanner({ type: "err", text: err.message });
     }
@@ -80,13 +97,14 @@ export default function App() {
     try {
       await checkInBooking(bookingId);
       setBanner({ type: "ok", text: `Đã check-in buổi #${bookingId}` });
-      await refreshList();
+      await Promise.all([refreshList(), refreshReport()]);
     } catch (err) {
       setBanner({ type: "err", text: err.message });
     }
   }
 
   function openReschedule(booking) {
+    setCancelTarget(null);
     setRescheduleTarget(booking);
     setRescheduleForm({ newDate: booking.sessionDate, newStartTime: booking.startTime });
   }
@@ -99,7 +117,7 @@ export default function App() {
       setBanner({ type: "ok", text: `Đã đổi lịch buổi #${rescheduleTarget.id} (phí: ${money(data.fee)})` });
       setHistoryView({ bookingId: rescheduleTarget.id, history: data.history });
       setRescheduleTarget(null);
-      await refreshList();
+      await Promise.all([refreshList(), refreshReport()]);
     } catch (err) {
       setBanner({ type: "err", text: err.message });
     }
@@ -112,6 +130,48 @@ export default function App() {
     } catch (err) {
       setBanner({ type: "err", text: err.message });
     }
+  }
+
+  function openCancel(booking) {
+    setRescheduleTarget(null);
+    setCancelTarget(booking);
+    setCancelledBy("MEMBER");
+  }
+
+  async function handleCancelSubmit(event) {
+    event.preventDefault();
+    if (!cancelTarget) return;
+    try {
+      const data = await cancelBooking(cancelTarget.id, cancelledBy);
+      const b = data.booking;
+      setBanner({
+        type: "ok",
+        text: `Đã huỷ buổi #${b.id} (${b.cancelledBy}) · Phạt ${money(b.cancelFee)} · Hoàn ${money(b.refundAmount)}`,
+      });
+      setCancelTarget(null);
+      await Promise.all([refreshList(), refreshReport()]);
+    } catch (err) {
+      setBanner({ type: "err", text: err.message });
+    }
+  }
+
+  async function handleNoShow(bookingId) {
+    try {
+      const data = await markNoShow(bookingId);
+      const b = data.booking;
+      setBanner({
+        type: "ok",
+        text: `Đã đánh dấu vắng mặt buổi #${b.id} · Phạt ${money(b.cancelFee)} · Hoàn ${money(b.refundAmount)}`,
+      });
+      await Promise.all([refreshList(), refreshReport()]);
+    } catch (err) {
+      setBanner({ type: "err", text: err.message });
+    }
+  }
+
+  async function handleReportSubmit(event) {
+    event.preventDefault();
+    await refreshReport(reportMonth);
   }
 
   return (
@@ -179,7 +239,14 @@ export default function App() {
                 <td>{booking.startTime} - {booking.endTime}</td>
                 <td>{money(booking.price)}</td>
                 <td>{booking.rescheduleCount > 0 ? `${booking.rescheduleCount} lần (${money(booking.rescheduleFee)})` : "0"}</td>
-                <td>{STATUS_LABELS[booking.status] || booking.status}</td>
+                <td>
+                  <div>{STATUS_LABELS[booking.status] || booking.status}</div>
+                  {booking.status === "CANCELLED" && (
+                    <div className="sub-info">
+                      Bên huỷ: {booking.cancelledBy} · Phạt {money(booking.cancelFee)} · Hoàn {money(booking.refundAmount)}
+                    </div>
+                  )}
+                </td>
                 <td>
                   <div className="actions-cell">
                     {booking.status === "BOOKED" && (
@@ -190,6 +257,14 @@ export default function App() {
                         <button type="button" className="secondary" onClick={() => openReschedule(booking)}>
                           Đổi lịch
                         </button>
+                        <button type="button" className="danger" onClick={() => openCancel(booking)}>
+                          Huỷ buổi
+                        </button>
+                        {today !== "..." && booking.sessionDate < today && (
+                          <button type="button" className="danger" onClick={() => handleNoShow(booking.id)}>
+                            Vắng mặt
+                          </button>
+                        )}
                       </>
                     )}
                     <button type="button" className="secondary" onClick={() => handleViewHistory(booking.id)}>
@@ -234,6 +309,27 @@ export default function App() {
         </div>
       )}
 
+      {cancelTarget && (
+        <div className="card">
+          <h3>Huỷ buổi #{cancelTarget.id} ({cancelTarget.memberName} · {cancelTarget.sessionDate} {cancelTarget.startTime})</h3>
+          <form className="form-grid" onSubmit={handleCancelSubmit}>
+            <label>
+              Bên huỷ{" "}
+              <select value={cancelledBy} onChange={(e) => setCancelledBy(e.target.value)}>
+                <option value="MEMBER">Học viên huỷ (MEMBER)</option>
+                <option value="GYM">Phòng tập huỷ (GYM)</option>
+              </select>
+            </label>
+            <div className="actions-cell">
+              <button type="submit" className="danger">Xác nhận huỷ</button>
+              <button type="button" className="secondary" onClick={() => setCancelTarget(null)}>
+                Đóng
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
       {historyView && (
         <div className="card">
           <div className="filter-row" style={{ justifyContent: "space-between", alignItems: "center" }}>
@@ -266,6 +362,42 @@ export default function App() {
           )}
         </div>
       )}
+
+      <div className="card">
+        <h3>Báo cáo theo tháng</h3>
+        <form className="filter-row" onSubmit={handleReportSubmit}>
+          <input
+            type="month"
+            value={reportMonth}
+            onChange={(e) => {
+              setReportMonth(e.target.value);
+              if (/^\d{4}-\d{2}$/.test(e.target.value)) {
+                refreshReport(e.target.value);
+              }
+            }}
+          />
+          <button type="submit">Xem báo cáo</button>
+        </form>
+        {monthlyReport && (
+          <table>
+            <thead>
+              <tr>
+                <th>Loại lớp</th><th>Số buổi đã tập (CHECKED_IN)</th><th>Số buổi bị huỷ (CANCELLED)</th><th>Doanh thu</th>
+              </tr>
+            </thead>
+            <tbody>
+              {monthlyReport.categories.map((row) => (
+                <tr key={row.category}>
+                  <td>{CATEGORY_LABELS[row.category] || row.category}</td>
+                  <td>{row.checkedInCount}</td>
+                  <td>{row.cancelledCount}</td>
+                  <td>{money(row.revenue)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </div>
     </div>
   );
 }
