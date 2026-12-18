@@ -209,9 +209,9 @@ curl.exe -s -w "`nHTTP:%{http_code}`n" "http://localhost:8080/api/reports/monthl
 
 | STT | Đoạn mã lỗi | Hậu quả khi chạy thật (ví dụ bằng dữ liệu mẫu) | Cách sửa đúng |
 |---|---|---|---|
-| 1 | | | |
-| 2 | | | |
-| 3 | | | |
+| 1 | `BookingService.checkInBooking` (dòng 280–283 trong `sample-agent.diff`): `Booking booking = bookingRepository.findById(bookingId).orElse(null); if (booking == null \|\| booking.getStatus() != BookingStatus.BOOKED) { throw new ApiException(HttpStatus.CONFLICT, ...); }` | Buổi không tồn tại bị trả nhầm HTTP `409` thay vì `404` theo quy tắc mục 4.1. Ví dụ: gọi `POST /api/bookings/999/check-in` (mã `#999` không có trong `init.sql`) nhận về `409` `"Only BOOKED sessions can be checked in"` thay vì `404` `"Booking not found"`. | Tách riêng kiểm tra tồn tại trước: dùng `Booking booking = findBooking(bookingId);` (hoặc `.orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Booking not found"))`), sau đó mới kiểm tra `booking.getStatus() != BookingStatus.BOOKED` để ném `409`. |
+| 2 | `BookingService.rescheduleBooking` (dòng 317–319 trong `sample-agent.diff`): `bookingRepository.findByTrainerIdAndSessionDate(trainer.getId(), newDate)` (dùng thêm hàm ở dòng 148) | Kiểm tra trùng giờ HLV trên tất cả buổi trong ngày đó, **bao gồm cả buổi đã `CANCELLED`** (vi phạm quy tắc mục 3: buổi `CANCELLED` không giữ giờ). Ví dụ: buổi `#12` (HLV 2, ngày `2026-12-23`, `06:00–07:30`) đã `CANCELLED`; nếu đổi lịch một buổi `BOOKED` của HLV 2 sang `2026-12-23 06:00`, hệ thống vẫn chặn nhầm và trả về `409`. | Thay bằng `bookingRepository.findByTrainerIdAndSessionDateAndStatusIn(trainer.getId(), newDate, ACTIVE_STATUSES)` để chỉ xét các buổi đang giữ giờ (`BOOKED` và `CHECKED_IN`). |
+| 3 | `BookingService.rescheduleBooking` (dòng 325 trong `sample-agent.diff`): `int fee = Math.round(booking.getPrice() * percent / 100 / 1000) * 1000;` | Các toán hạng đều là `int` nên phép `/ 100 / 1000` bị **chia nguyên (cắt phần thập phân)** trước khi gọi `Math.round(int)`, làm mất quy tắc làm tròn lên từ `500` đồng (mục 3). Ví dụ: đổi buổi `#8` (giá `185.000`) sang `07:00` (`10%`): `185000 * 10 / 100 / 1000 = 18` → tính ra phí `18.000` VND thay vì kết quả đúng `19.000` VND. | Dùng phép tính chính xác trước khi làm tròn: `(int) (((long) booking.getPrice() * percent + 50_000L) / 100_000L * 1000L)` (hoặc `(int) Math.round(booking.getPrice() * percent / 100.0 / 1000.0) * 1000`). |
 
 ---
 
