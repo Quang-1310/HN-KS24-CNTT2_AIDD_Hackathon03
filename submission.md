@@ -27,11 +27,53 @@ Ghi đường dẫn các tệp quy ước dự án, đặc tả và kế hoạch
 Ghi đầu vào và kết quả chạy thật: ca thành công và ca lỗi (VD: thứ tự danh sách sau khi sửa, lọc loại lớp, loại sai, check-in đúng ngày, check-in khác ngày, check-in buổi không tồn tại).
 
 ```shell
-(Lệnh hoặc thao tác đã chạy)
+# 1. Kiểm tra thứ tự danh sách sau khi sửa (kèm lọc kết hợp status=BOOKED & category=YOGA)
+(Invoke-RestMethod "http://localhost:8080/api/bookings").bookings | Select-Object -First 4 id,sessionDate,startTime,status
+(Invoke-RestMethod "http://localhost:8080/api/bookings?status=BOOKED&category=YOGA").bookings | Select-Object id,sessionDate,startTime,status
+
+# 2. Lọc loại lớp không hợp lệ -> 400
+curl.exe -s -w "`nHTTP:%{http_code}`n" "http://localhost:8080/api/bookings?category=INVALID"
+
+# 3. Check-in buổi #1 (BOOKED, ngày 2026-12-22 == TODAY) -> 200
+curl.exe -s -w "`nHTTP:%{http_code}`n" -X POST "http://localhost:8080/api/bookings/1/check-in"
+
+# 4. Check-in lại buổi #1 (đã CHECKED_IN) -> 409
+curl.exe -s -w "`nHTTP:%{http_code}`n" -X POST "http://localhost:8080/api/bookings/1/check-in"
+
+# 5. Check-in buổi #2 (ngày 2026-12-24 != TODAY) -> 409
+curl.exe -s -w "`nHTTP:%{http_code}`n" -X POST "http://localhost:8080/api/bookings/2/check-in"
+
+# 6. Check-in buổi không tồn tại #999 -> 404
+curl.exe -s -w "`nHTTP:%{http_code}`n" -X POST "http://localhost:8080/api/bookings/999/check-in"
 ```
 
 ```text
-(Kết quả)
+# 1. Thứ tự danh sách (4 buổi đầu):
+id=18 | 2026-11-12 | 08:00 | CHECKED_IN
+id=17 | 2026-11-20 | 18:00 | CANCELLED
+id=16 | 2026-11-28 | 09:00 | CHECKED_IN
+id=22 | 2026-12-05 | 19:30 | CHECKED_IN
+(Lọc status=BOOKED & category=YOGA: id=1 [2026-12-22 07:00], id=8 [2026-12-25 19:00], id=9 [2026-12-27 08:00], id=21 [2026-12-30 12:00])
+
+# 2. Lọc category=INVALID:
+{"error":"Invalid category filter"}
+HTTP:400
+
+# 3. Check-in buổi #1:
+{"booking":{"id":1,"trainer":{"id":1,"name":"Nguyen Thu Ha","category":"YOGA","sessionPrice":185000,"sessionMinutes":60},"memberName":"Nguyen Minh Anh","sessionDate":"2026-12-22","startTime":"07:00","price":185000,"status":"CHECKED_IN","rescheduleCount":0,"rescheduleFee":0,"cancelFee":0,"refundAmount":0,"cancelledBy":null,"cancelledDate":null,"endTime":"08:00"}}
+HTTP:200
+
+# 4. Check-in lại #1:
+{"error":"Only BOOKED sessions can be checked in"}
+HTTP:409
+
+# 5. Check-in buổi #2 khác ngày:
+{"error":"Can only check in on the session date"}
+HTTP:409
+
+# 6. Check-in #999:
+{"error":"Booking not found"}
+HTTP:404
 ```
 
 ---

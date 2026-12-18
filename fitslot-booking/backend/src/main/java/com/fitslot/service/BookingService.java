@@ -4,6 +4,7 @@ import com.fitslot.dto.CreateBookingRequest;
 import com.fitslot.exception.ApiException;
 import com.fitslot.model.Booking;
 import com.fitslot.model.BookingStatus;
+import com.fitslot.model.ClassCategory;
 import com.fitslot.model.Trainer;
 import com.fitslot.repository.BookingRepository;
 import com.fitslot.repository.TrainerRepository;
@@ -14,6 +15,7 @@ import java.util.List;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class BookingService {
@@ -79,22 +81,43 @@ public class BookingService {
   }
 
   /** Sessions are listed by session date, then start time (earliest first), then id. */
-  public List<Booking> listBookings(String statusFilter) {
-    BookingStatus status = null;
-    if (statusFilter != null && !statusFilter.isEmpty()) {
-      try {
-        status = BookingStatus.valueOf(statusFilter);
-      } catch (IllegalArgumentException ex) {
-        throw new ApiException(HttpStatus.BAD_REQUEST, "Invalid status filter");
-      }
-    }
+  public List<Booking> listBookings(String statusFilter, String categoryFilter) {
+    BookingStatus status = parseEnumFilter(statusFilter, BookingStatus.class, "Invalid status filter");
+    ClassCategory category = parseEnumFilter(categoryFilter, ClassCategory.class, "Invalid category filter");
 
-    List<Booking> bookings = bookingRepository.findAllByOrderByStartTimeAscSessionDateAsc();
-    if (status != null) {
-      final BookingStatus targetStatus = status;
-      bookings = bookings.stream().filter(b -> b.getStatus() == targetStatus).toList();
+    List<Booking> bookings = bookingRepository.findAllByOrderBySessionDateAscStartTimeAscIdAsc();
+    if (status != null || category != null) {
+      bookings = bookings.stream()
+          .filter(b -> status == null || b.getStatus() == status)
+          .filter(b -> category == null || b.getTrainer().getCategory() == category)
+          .toList();
     }
     return bookings;
+  }
+
+  private <E extends Enum<E>> E parseEnumFilter(String rawValue, Class<E> enumType, String errorMessage) {
+    if (rawValue == null || rawValue.isEmpty()) {
+      return null;
+    }
+    try {
+      return Enum.valueOf(enumType, rawValue);
+    } catch (IllegalArgumentException ex) {
+      throw new ApiException(HttpStatus.BAD_REQUEST, errorMessage);
+    }
+  }
+
+  @Transactional
+  public Booking checkInBooking(Long id) {
+    Booking booking = bookingRepository.findById(id)
+        .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Booking not found"));
+    if (booking.getStatus() != BookingStatus.BOOKED) {
+      throw new ApiException(HttpStatus.CONFLICT, "Only BOOKED sessions can be checked in");
+    }
+    if (!booking.getSessionDate().equals(getToday())) {
+      throw new ApiException(HttpStatus.CONFLICT, "Can only check in on the session date");
+    }
+    booking.setStatus(BookingStatus.CHECKED_IN);
+    return bookingRepository.save(booking);
   }
 
   private boolean trainerIsBusy(Trainer trainer, LocalDate date, LocalTime start) {
