@@ -83,11 +83,60 @@ HTTP:404
 Ghi các ca: đổi sang từng khung giờ (có ca làm tròn phí), trùng giờ HLV, buổi nối tiếp đúng giờ kết thúc, đổi lần 3, ngày hoặc giờ mới sai, buổi hôm nay, xem lịch sử.
 
 ```shell
-(Lệnh hoặc thao tác đã chạy)
+# 1. Đổi sang trước 12:00 (có làm tròn phí: #8 giá 185.000 -> 07:00 = 18.500 -> 19.000)
+curl.exe -s -w "`nHTTP:%{http_code}`n" -X POST "http://localhost:8080/api/bookings/8/reschedule" -H "Content-Type: application/json" -d '{\"newDate\":\"2026-12-26\",\"newStartTime\":\"07:00\"}'
+
+# 2. Đổi sang 12:00..16:30 (20%) & từ 17:00 (30%): #8 -> 12:00, #10 -> 16:30 rồi 17:00
+curl.exe -s -w "`nHTTP:%{http_code}`n" -X POST "http://localhost:8080/api/bookings/8/reschedule" -H "Content-Type: application/json" -d '{\"newDate\":\"2026-12-26\",\"newStartTime\":\"12:00\"}'
+curl.exe -s -w "`nHTTP:%{http_code}`n" -X POST "http://localhost:8080/api/bookings/10/reschedule" -H "Content-Type: application/json" -d '{\"newDate\":\"2026-12-25\",\"newStartTime\":\"16:30\"}'
+curl.exe -s -w "`nHTTP:%{http_code}`n" -X POST "http://localhost:8080/api/bookings/10/reschedule" -H "Content-Type: application/json" -d '{\"newDate\":\"2026-12-25\",\"newStartTime\":\"17:00\"}'
+
+# 3. Trùng giờ HLV (#4 ngày 12-23 09:00-10:30) và nối tiếp đúng giờ kết thúc (10:30)
+curl.exe -s -w "`nHTTP:%{http_code}`n" -X POST "http://localhost:8080/api/bookings/5/reschedule" -H "Content-Type: application/json" -d '{\"newDate\":\"2026-12-23\",\"newStartTime\":\"10:00\"}'
+curl.exe -s -w "`nHTTP:%{http_code}`n" -X POST "http://localhost:8080/api/bookings/5/reschedule" -H "Content-Type: application/json" -d '{\"newDate\":\"2026-12-23\",\"newStartTime\":\"10:30\"}'
+
+# 4. Đổi lần 3 (#9 đã đổi 2 lần) -> 409; buổi hôm nay (#3) -> 409; đã CHECKED_IN (#11) -> 409; không tồn tại (#999) -> 404
+curl.exe -s -w "`nHTTP:%{http_code}`n" -X POST "http://localhost:8080/api/bookings/9/reschedule" -H "Content-Type: application/json" -d '{\"newDate\":\"2026-12-28\",\"newStartTime\":\"08:00\"}'
+curl.exe -s -w "`nHTTP:%{http_code}`n" -X POST "http://localhost:8080/api/bookings/3/reschedule" -H "Content-Type: application/json" -d '{\"newDate\":\"2026-12-24\",\"newStartTime\":\"10:00\"}'
+curl.exe -s -w "`nHTTP:%{http_code}`n" -X POST "http://localhost:8080/api/bookings/11/reschedule" -H "Content-Type: application/json" -d '{\"newDate\":\"2026-12-24\",\"newStartTime\":\"10:00\"}'
+curl.exe -s -w "`nHTTP:%{http_code}`n" -X POST "http://localhost:8080/api/bookings/999/reschedule" -H "Content-Type: application/json" -d '{\"newDate\":\"2026-12-24\",\"newStartTime\":\"10:00\"}'
+
+# 5. Ngày quá 7 ngày / trùng ngày giờ cũ / giờ kết thúc sau 22:00 -> 400
+curl.exe -s -w "`nHTTP:%{http_code}`n" -X POST "http://localhost:8080/api/bookings/2/reschedule" -H "Content-Type: application/json" -d '{\"newDate\":\"2027-01-01\",\"newStartTime\":\"10:00\"}'
+curl.exe -s -w "`nHTTP:%{http_code}`n" -X POST "http://localhost:8080/api/bookings/2/reschedule" -H "Content-Type: application/json" -d '{\"newDate\":\"2026-12-24\",\"newStartTime\":\"18:00\"}'
+curl.exe -s -w "`nHTTP:%{http_code}`n" -X POST "http://localhost:8080/api/bookings/2/reschedule" -H "Content-Type: application/json" -d '{\"newDate\":\"2026-12-25\",\"newStartTime\":\"21:30\"}'
+
+# 6. Xem lịch sử đổi lịch đã lưu trong MySQL của buổi #8
+curl.exe -s -w "`nHTTP:%{http_code}`n" "http://localhost:8080/api/bookings/8/reschedules"
 ```
 
 ```text
-(Kết quả)
+# 1. #8 -> 2026-12-26 07:00 (10% + làm tròn):
+HTTP:200 | fee=19000 | rescheduleCount=1 | rescheduleFee=19000 | history length=1
+
+# 2. #8 -> 12:00 (20%) và #10 -> 16:30 (20%), #10 -> 17:00 (30%):
+#8 -> 12:00: HTTP:200 | fee=37000 | rescheduleCount=2 | rescheduleFee=56000
+#10 -> 16:30: HTTP:200 | fee=50000 | rescheduleCount=1 | rescheduleFee=50000
+#10 -> 17:00: HTTP:200 | fee=75000 | rescheduleCount=2 | rescheduleFee=125000
+
+# 3. Trùng giờ & nối tiếp:
+#5 -> 12-23 10:00: {"error":"The trainer already has a session at this time"} (HTTP:409)
+#5 -> 12-23 10:30: HTTP:200 | fee=22000 | startTime=10:30, endTime=12:00
+
+# 4. Chặn đổi lần 3, buổi hôm nay, sai trạng thái, không tồn tại:
+#9 (lần 3): {"error":"A session can be rescheduled at most 2 times"} (HTTP:409)
+#3 (hôm nay): {"error":"Must reschedule at least 1 day before the session date"} (HTTP:409)
+#11 (CHECKED_IN): {"error":"Only BOOKED sessions can be rescheduled"} (HTTP:409)
+#999: {"error":"Booking not found"} (HTTP:404)
+
+# 5. Ngày/giờ mới sai hoặc trùng cũ:
+#2 -> 2027-01-01: {"error":"newDate cannot be more than 7 days after the current session date"} (HTTP:400)
+#2 -> 2026-12-24 18:00: {"error":"New date and time must differ from the current schedule"} (HTTP:400)
+#2 -> 2026-12-25 21:30: {"error":"The session must start at 06:00 or later and end by 22:00"} (HTTP:400)
+
+# 6. GET /api/bookings/8/reschedules:
+{"history":[{"id":1,"oldDate":"2026-12-25","oldStartTime":"19:00","newDate":"2026-12-26","newStartTime":"07:00","fee":19000,"rescheduledDate":"2026-12-22","bookingId":8},{"id":2,"oldDate":"2026-12-26","oldStartTime":"07:00","newDate":"2026-12-26","newStartTime":"12:00","fee":37000,"rescheduledDate":"2026-12-22","bookingId":8}]}
+HTTP:200
 ```
 
 ---

@@ -39,3 +39,17 @@ export async function checkInBooking(id) {
     })
   );
 }
+
+export async function rescheduleBooking(id, payload) {
+  return parseResponse(
+    await fetch(`/api/bookings/${id}/reschedule`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    })
+  );
+}
+
+export async function fetchRescheduleHistory(id) {
+  return parseResponse(await fetch(`/api/bookings/${id}/reschedules`));
+}
