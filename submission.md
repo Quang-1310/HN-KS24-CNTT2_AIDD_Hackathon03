@@ -1,10 +1,10 @@
 # PHIẾU NỘP BÀI – HACKATHON 01
 
 - **Mã đề:** 03
-- **Họ và tên:**
-- **Lớp:**
-- **Link repository GitHub:**
-- **Hệ điều hành:** (Windows / macOS)
+- **Họ và tên: Hoàng Minh Quang**
+- **Lớp: CNTT2**
+- **Link repository GitHub: https://github.com/Quang-1310/HN-KS24-CNTT2_AIDD_Hackathon03**
+- **Hệ điều hành:** (Windows)
 - **Phiên bản Java, Node.js:**
 
 ---
@@ -14,7 +14,10 @@
 Ghi đường dẫn các tệp quy ước dự án, đặc tả và kế hoạch trong repository (giảng viên chấm trực tiếp trên các tệp này). Ghi rõ tệp và mục chứa quyết định của bạn về trường hợp học viên vắng mặt (mục 4.3):
 
 ```text
-(Ghi tại đây)
+- Quy ước dự án: docs/conventions.md
+- Đặc tả nghiệp vụ (có trường hợp biên, phạm vi không làm): docs/spec.md
+- Quy tắc tự quyết cho trường hợp học viên vắng mặt (mục 4.3): docs/spec.md (Mục "3.3.B. Quy tắc tự quyết – Học viên vắng mặt (No-show)")
+- Kế hoạch thực hiện từng bước kèm cách kiểm chứng: docs/plan.md
 ```
 
 ---
